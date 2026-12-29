@@ -54,9 +54,12 @@ export function compose(date,rows,earlier=[],backfill=false){
   const first=picks[0],second=picks[1];
   const lead=first.tags.find(t=>study.tags?.includes(t))||F.caption(first);
   const counterpart=second.city?second.city+'街拍':F.caption(second);
-  const title=lead+'与'+counterpart+' · '+study.label;
-  const intro='本期从 '+sources[first.source].name+' 的'+F.caption(first)+'看起，再翻到 '+sources[second.source].name+' 的'+counterpart+'。'+study.point;
-  const issue={date,title,intro,exercise:study.try,picks,backfill};
+  const title='从'+lead+'到'+counterpart+' · '+study.label;
+  const intro='从 '+sources[first.source].name+' 的'+F.caption(first)+'看起，再翻到 '+sources[second.source].name+' 的'+counterpart+'。'+study.point;
+  const reference=picks.slice(2).find(x=>x.tags.length&&!x.tags.includes(lead))||picks.at(-1);
+  const day=dateOf(reference.time).slice(5).replace('-',' 月 ')+' 日';
+  const cue='回看 '+day+' '+sources[reference.source].name+' 刊登的「'+F.caption(reference)+'」，记下能用现有衣物试出的一处变化。';
+  const issue={date,title,intro,exercise:cue+study.try,picks,backfill};
   if(!F.readIssue(issue,stamp(date)))throw Error('Unexpected issue shape');
   return issue;
 }

@@ -41,9 +41,9 @@ export function compose(date,rows,earlier=[],backfill=false){
   if(!F.validDate(date))throw Error('Not a publication Sunday');
   const usedIds=new Set(),usedPhotos=new Set();
   for(const issue of earlier)for(const pick of issue.picks){
-    usedIds.add(pick.id);usedPhotos.add(pick.photos[0]);
+    usedIds.add(pick.id);usedPhotos.add(F.coverKey(pick));
   }
-  const pool=F.merge(rows.map(F.normalize)).filter(p=>F.inIssue(p.time,date)&&!usedIds.has(p.id)&&!usedPhotos.has(p.photos[0]));
+  const pool=F.merge(rows.map(F.normalize).filter(p=>p&&F.inIssue(p.time,date)&&!usedIds.has(p.id)&&!usedPhotos.has(F.coverKey(p))));
   const women=choose(pool,'女装',4),men=choose(pool,'男装',4);
   if(Math.min(women.length,men.length)<2)return null;
   const study=focusFor(women.concat(men),earlier.at(-1));
@@ -54,7 +54,9 @@ export function compose(date,rows,earlier=[],backfill=false){
   const first=picks[0],second=picks[1];
   const lead=first.tags.find(t=>study.tags?.includes(t))||F.caption(first);
   const counterpart=second.city?second.city+'街拍':F.caption(second);
-  const title='从'+lead+'到'+counterpart+' · '+study.label;
+  const title=counterpart.includes(lead)||lead.includes(counterpart)
+    ?study.label+' · 两种'+lead+'穿法'
+    :'从'+lead+'到'+counterpart+' · '+study.label;
   const intro='从 '+sources[first.source].name+' 的'+F.caption(first)+'看起，再翻到 '+sources[second.source].name+' 的'+counterpart+'。'+study.point;
   const reference=picks.slice(2).find(x=>x.tags.length&&!x.tags.includes(lead))||picks.at(-1);
   const day=dateOf(reference.time).slice(5).replace('-',' 月 ')+' 日';
@@ -64,7 +66,7 @@ export function compose(date,rows,earlier=[],backfill=false){
   return issue;
 }
 export function summary(issue){
-  const pair=issue.picks.slice(0,2).map(x=>({...x,photos:[x.photos[0]]}));
+  const pair=issue.picks.slice(0,2).map(x=>F.normalize({...x,photos:[x.photos[0]]}));
   return {date:issue.date,title:issue.title,pair,backfill:issue.backfill};
 }
 async function request(code,page,now){
@@ -85,7 +87,8 @@ async function collect(code,start,now,limit){
     try{
       const rows=await request(code,page,now);
       if(!rows.length)break;
-      const next=F.merge(entries,rows);
+      const seen=new Set(entries.map(x=>x.id));
+      const next=entries.concat(rows.filter(x=>!seen.has(x.id)));
       if(next.length===entries.length)break;
       entries=next;
       if(Math.min(...rows.map(x=>x.time))<=start)break;

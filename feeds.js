@@ -5,12 +5,17 @@
   'use strict';
   const sources={
     girl:{name:'FUDGE GIRL',who:'女装',type:'日常造型',base:'https://fudge.jp/fashion/fudge-girl/',photos:'https://fudge.jp/wp/wp-content/uploads/'},
-    city:{name:"men’s FUDGE",who:'男装',type:'档案街拍',base:'https://mensfudge.jp/snap/',photos:'https://mensfudge.jp/wp-content/uploads/'},
+    city:{name:"men’s FUDGE",channel:'街拍',who:'男装',type:'档案街拍',base:'https://mensfudge.jp/snap/',photos:'https://mensfudge.jp/wp-content/uploads/'},
     friend:{name:'FUDGE FRIEND',who:'女装',type:'私服日记',base:'https://fudge.jp/fashion/friend/',photos:'https://fudge.jp/wp/wp-content/uploads/'},
     model:{name:'MEN’S NON-NO',who:'男装',type:'模特私服',base:'https://www.mensnonno.jp/modelsnap/',photos:'https://www.mensnonno.jp/wp-content/uploads/'}
   };
   const codes=Object.keys(sources);
+  const channel=code=>sources[code].channel||sources[code].who;
   const places={Paris:'巴黎',London:'伦敦',Milan:'米兰',Milano:'米兰',Berlin:'柏林',Tokyo:'东京',Amsterdam:'阿姆斯特丹',Stockholm:'斯德哥尔摩',Copenhagen:'哥本哈根',Osaka:'大阪',Portland:'波特兰','New York':'纽约',Helsinki:'赫尔辛基',Rome:'罗马',Florence:'佛罗伦萨',Kyoto:'京都'};
+  function findCity(text){
+    const name=Object.keys(places).find(key=>text.toLowerCase().includes(key.toLowerCase()));
+    return places[name]||'';
+  }
   const words=[
     ['风衣',/トレンチ/],['大衣',/コート/],['羽绒',/ダウンジャケット|ダウンベスト|ダウンコート/],
     ['西装',/スーツ|テーラード|ブレザー/],['夹克',/ジャケット|ブルゾン|スタジャン/],
@@ -51,7 +56,7 @@
   function validImage(code,url){
     if(!codes.includes(code)||typeof url!=='string'||url.length>500||!url.startsWith(sources[code].photos))return false;
     const part=url.slice(sources[code].photos.length);
-    return /^[A-Za-z0-9_./()%~-]+\.(?:jpe?g|png|webp)$/i.test(part)&&!/\.\.|\/\/|%(?![A-F\d]{2})|%(?:[01]\w|2[35ef]|3[fF]|5[cC]|7f)/i.test(part);
+    return !part.startsWith('/')&&/^[A-Za-z0-9_./()%~-]+\.(?:jpe?g|png|webp)$/i.test(part)&&!/\.\.|\/\/|%(?![A-F\d]{2})|%(?:[01]\w|2[35ef]|3[fF]|5[cC]|7f)/i.test(part);
   }
   function normalize(value){
     if(!value||typeof value!=='object')return null;
@@ -61,23 +66,40 @@
     const photos=[...new Set(value.photos.filter(p=>validImage(source,p)))].slice(0,8);
     if(!photos.length)return null;
     const tags=[...new Set((Array.isArray(value.tags)?value.tags:[]).filter(t=>words.some(([k])=>t===k)))].slice(0,5);
-    const city=Object.values(places).includes(value.city)?value.city:'';
-    return {id,source,url,time,photos,tags,city};
+    const fromSlug=source==='city'?findCity(id.slice(5).replace(/[-_]/g,' ')):'';
+    const city=fromSlug||(Object.values(places).includes(value.city)?value.city:'');
+    const item={id,source,url,time,photos,tags,city};
+    if(Array.isArray(value.previews)){
+      const previews=photos.map(url=>value.previews[value.photos.indexOf(url)])
+        .map((p,i)=>p!==photos[i]&&validImage(source,p)?p:null);
+      if(previews.some(Boolean))item.previews=previews;
+    }
+    return item;
+  }
+  // Use only alternatives actually listed by the publisher. Never guess filenames.
+  function previewFor(tag,code,width){
+    if(width&&width<=900)return null;
+    const set=tag.match(/\ssrcset\s*=\s*["']([^"']+)["']/i)?.[1]||'';
+    const candidates=set.split(',').map(value=>value.trim().match(/^(\S+)\s+(\d{3,4})w$/))
+      .filter(m=>m&&+m[2]>=600&&+m[2]<=1024&&validImage(code,m[1]));
+    return candidates.sort((a,b)=>Math.abs(a[2]-768)-Math.abs(b[2]-768))[0]?.[1]||null;
   }
   function extractImages(body,code){
-    const photos=[];
+    const photos=[],previews=[];
     for(const match of body.matchAll(/<img\b[^>]{1,8000}>/gi)){
       const src=match[0].match(/\ssrc\s*=\s*["']([^"']+)["']/i)?.[1];
       const width=Number(match[0].match(/\swidth=["'](\d+)["']/i)?.[1]||0);
       if(!src||(width&&width<300)||!validImage(code,src)||/logo|banner|avatar|profile|icon|badge/i.test(src))continue;
-      if(!photos.includes(src))photos.push(src);
+      if(!photos.includes(src)){
+        photos.push(src);previews.push(previewFor(match[0],code,width));
+      }
       if(photos.length===8)break;
     }
     if(!photos.length){
       const enclosure=body.match(/<enclosure\b[^>]*\burl=["']([^"']+)["']/i)?.[1];
       if(validImage(code,enclosure))photos.push(enclosure);
     }
-    return photos;
+    return {photos,previews};
   }
   function parseRSS(raw,code,now=Date.now()){
     if(!codes.includes(code)||typeof raw!=='string'||raw.length>3500000||/<!DOCTYPE|<!ENTITY/i.test(raw)||
@@ -91,10 +113,10 @@
       const title=field(body,'title'),cats=Array.from(body.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/gi),x=>plain(x[1])).join(' ');
       if(/プレゼントキャンペーン|タイアップ|広告企画|(?:^|[【\s])PR(?:$|[】\s])/i.test(title+' '+cats))continue;
       const terms=title+' '+cats;
-      const city=Object.keys(places).find(key=>terms.toLowerCase().includes(key.toLowerCase()));
+      const city=findCity(title)||findCity(cats);
       const tags=words.filter(([,pattern])=>pattern.test(terms)).map(([t])=>t);
       const html=field(body,'content:encoded')+' '+field(body,'description')+' '+(body.match(/<enclosure\b[^>]+>/i)?.[0]||'');
-      const item=normalize({source:code,url,time,photos:extractImages(html,code),tags,city:places[city]});
+      const item=normalize({source:code,url,time,...extractImages(html,code),tags,city});
       if(!item||ids.has(item.id)||seen.has(item.photos[0]))continue;
       ids.add(item.id);seen.add(item.photos[0]);items.push(item);
     }
@@ -111,11 +133,20 @@
     return Number.isFinite(t)&&cutoff(t)===t&&dateOf(t)===date;
   }
   function inIssue(time,date){return validDate(date)&&time<=stamp(date)&&time>stamp(date)-week}
+  function coverKey(item){
+    const url=item.photos[0];
+    // FUDGE sometimes republishes the same shoot in a later upload folder.
+    // Generic file names such as 001.jpg must still retain their full path.
+    const shot=url.match(/\/(\d{6}_[a-z][a-z0-9_]{3,}\d{2,})(?:-\d{1,2})?\.(?:jpg|jpeg|webp)$/i);
+    return shot&&['girl','friend'].includes(item.source)?'fudge/'+shot[1].toLowerCase():url;
+  }
   function merge(...groups){
     const ids=new Set(),pictures=new Set(),all=[];
     for(const group of groups)for(const x of group){
-      if(!x||ids.has(x.id)||pictures.has(x.photos[0]))continue;
-      ids.add(x.id);pictures.add(x.photos[0]);all.push(x);
+      if(!x||ids.has(x.id))continue;
+      const cover=coverKey(x);
+      if(pictures.has(cover))continue;
+      ids.add(x.id);pictures.add(cover);all.push(x);
     }
     return all;
   }
@@ -160,7 +191,7 @@
     if(!Object.keys(rows).length)throw Error('No published editions');
     return rows;
   }
-  const api={sources,codes,parseRSS,articleId,feedURL,validImage,normalize,merge,balanced,caption,
-    week,cutoff,dateOf,stamp,inIssue,validDate,readIssue,readIndex};
+  const api={sources,codes,channel,parseRSS,articleId,feedURL,validImage,normalize,merge,balanced,caption,
+    week,cutoff,dateOf,stamp,inIssue,validDate,coverKey,readIssue,readIndex};
   if(typeof module!=='undefined')module.exports=api;else root.GYFeeds=api;
 })(globalThis);
